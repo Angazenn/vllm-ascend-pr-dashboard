@@ -1,0 +1,97 @@
+name: Collect
+
+on:
+  schedule:
+    - cron: "18,32,46 * * * *"
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: "Rebuild from saved state only, without asking GitHub"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "collector/**"
+      - "!collector/tests/**"
+      - ".github/workflows/collect.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore the state left by the previous run
+        run: |
+          set -euo pipefail
+          if git fetch origin data --depth=1 2>/dev/null; then
+            if git ls-tree --name-only FETCH_HEAD state | grep -q .; then
+              git archive FETCH_HEAD state | tar -x -C "$GITHUB_WORKSPACE"
+            fi
+          else
+            echo "No data branch yet: this is a cold start."
+          fi
+
+      - name: Is a collection due
+        id: due
+        if: github.event_name == 'schedule'
+        env:
+          MINUTES: 55
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import datetime, json, os, time
+          age = None
+          try:
+              with open("state/sync.json", encoding="utf-8") as handle:
+                  moment = json.load(handle)["lastRun"]
+              collected = datetime.datetime.fromisoformat(moment.replace("Z", "+00:00")).timestamp() * 1000
+              age = (time.time() * 1000 - collected) / 60000
+          except (OSError, ValueError, KeyError, TypeError):
+              pass
+          if age is None or age >= int(os.environ["MINUTES"]):
+              print("run=yes")
+          else:
+              print("run=no")
+          PY
+
+      - name: Collect
+        timeout-minutes: 25
+        if: github.event_name != 'schedule' || steps.due.outputs.run == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REBUILD: ${{ inputs.rebuild || false }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$REBUILD" = "true" ]; then args+=(--offline); fi
+          python3 -m collector.collect \
+            --state state \
+            --out data \
+            --target-owner Angazenn \
+            --dashboard-repo "${{ github.repository }}" \
+            "${args[@]}"
+
+      - name: Keep the state and the data for the next run
+        if: ${{ !cancelled() && (github.event_name != 'schedule' || steps.due.outputs.run == 'yes') }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(ls -A state 2>/dev/null)" ]; then
+            echo "Nothing was read yet."
+            exit 0
+          fi
+          export GIT_INDEX_FILE="$RUNNER_TEMP/state.index"
+          rm -f "$GIT_INDEX_FILE"
+          git add -A -f -- state data ':!:*.tmp'
+          tree=$(git write-tree)
+          commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit-tree "$tree" -m "State and data after run ${GITHUB_RUN_ID}")
+          git push --force origin "$commit:refs/heads/data"
