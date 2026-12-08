@@ -3,7 +3,8 @@
   'use strict';
 
   var HOUR = 3600000;
-  var STALE_AFTER_CYCLES = 3;
+  var DEFAULT_SCHEDULE_TEXT = '每天 09:00、14:00、19:00（UTC+8）更新';
+  var DEFAULT_STALE_HOURS = 18;
   var SLOW_AFTER_MS = 15000;
   var PER = 50;
 
@@ -30,7 +31,24 @@
   var PR_ORDER = ['first_review', 'reviewed', 'author', 'ci_trigger', 'ci_running', 'ci_failed', 'ready'];
   var REVIEW_SIDE = { first_review: 1, reviewed: 1, author: 1 };
 
-  var AGE_BUCKETS = ['0–3 天', '3–7 天', '7–14 天', '14–30 天', '30–60 天', '60–90 天', '>90 天'];
+  var AGE_OPTIONS = [
+    { id: 'lt3', label: '<3 天', test: function (d) { return d < 3; } },
+    { id: '3-7', label: '3–7 天', test: function (d) { return d >= 3 && d < 7; } },
+    { id: '7-14', label: '7–14 天', test: function (d) { return d >= 7 && d < 14; } },
+    { id: '14-30', label: '14–30 天', test: function (d) { return d >= 14 && d < 30; } },
+    { id: '30-60', label: '30–60 天', test: function (d) { return d >= 30 && d < 60; } },
+    { id: '60-90', label: '60–90 天', test: function (d) { return d >= 60 && d <= 90; } },
+    { id: 'gt90', label: '>90 天', test: function (d) { return d > 90; } }
+  ];
+  var AGE_LEGACY = {
+    '0–3 天': 'lt3',
+    '3–7 天': '3-7',
+    '7–14 天': '7-14',
+    '14–30 天': '14-30',
+    '30–60 天': '30-60',
+    '60–90 天': '60-90',
+    '>90 天': 'gt90'
+  };
   var SIZE_BUCKETS = ['<100 行', '100–500 行', '500–2000 行', '>2000 行'];
   var ASSOC_LABEL = { MEMBER: '成员', COLLABORATOR: '协作者', CONTRIBUTOR: '贡献者', NONE: '外部' };
   var ASSOC_ORDER = ['MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'NONE'];
@@ -94,8 +112,26 @@
   function actionsUrl() { return 'https://github.com/' + ((SUM && SUM.dashboardRepo) || 'Angazenn/vllm-ascend-pr-dashboard') + '/actions'; }
   function prUrl(pr, suffix) { return repoBase() + '/pull/' + pr.n + (suffix || ''); }
 
-  function ageBucket(d) {
-    return d < 3 ? AGE_BUCKETS[0] : d < 7 ? AGE_BUCKETS[1] : d < 14 ? AGE_BUCKETS[2] : d < 30 ? AGE_BUCKETS[3] : d < 60 ? AGE_BUCKETS[4] : d <= 90 ? AGE_BUCKETS[5] : AGE_BUCKETS[6];
+  function ageBucketId(d) {
+    for (var i = 0; i < AGE_OPTIONS.length; i++) {
+      if (AGE_OPTIONS[i].test(d)) return AGE_OPTIONS[i].id;
+    }
+    return 'gt90';
+  }
+  function parseAges(raw) {
+    if (!raw) return [];
+    var seen = {};
+    String(raw).split(',').forEach(function (part) {
+      var tok = part.trim();
+      if (!tok) return;
+      if (tok === 'le90') {
+        ['lt3', '3-7', '7-14', '14-30', '30-60', '60-90'].forEach(function (id) { seen[id] = true; });
+        return;
+      }
+      var mapped = AGE_LEGACY[tok] || tok;
+      seen[mapped] = true;
+    });
+    return AGE_OPTIONS.map(function (o) { return o.id; }).filter(function (id) { return seen[id]; });
   }
   function sizeBucket(pr) {
     var n = pr.add + pr.del;
@@ -123,11 +159,14 @@
 
   function metaText() {
     if (MODE !== 'ready') return '加载数据中…';
-    return '数据生成于 ' + stamp(NOW) + '（UTC+8，' + agoText(Date.now() - NOW) + '），每 ' + SUM.cadenceHours + ' 小时更新' + (SUM.complete ? '' : '，本轮采集不完整');
+    var sched = (SUM && SUM.scheduleText) || DEFAULT_SCHEDULE_TEXT;
+    return '数据生成于 ' + stamp(NOW) + '（UTC+8，' + agoText(Date.now() - NOW) + '），' + sched + (SUM.complete ? '' : '，本轮采集不完整');
   }
   function banner() {
-    var out = '', age = Date.now() - NOW, limit = STALE_AFTER_CYCLES * SUM.cadenceHours * HOUR;
-    if (age > limit) out += '<div class="banner" role="status">' + dot('fail') + '<span><b>数据可能已过期。</b>生成于 ' + agoText(age) + '，更新周期 ' + SUM.cadenceHours + ' 小时。</span><a href="' + actionsUrl() + '" target="_blank" rel="noopener">采集运行记录</a></div>';
+    var out = '', age = Date.now() - NOW;
+    var staleHours = (SUM && SUM.staleAfterHours) || DEFAULT_STALE_HOURS;
+    var limit = staleHours * HOUR;
+    if (age > limit) out += '<div class="banner" role="status">' + dot('fail') + '<span><b>数据可能已过期。</b>生成于 ' + agoText(age) + '，定时更新时间：每天 09:00、14:00、19:00（UTC+8）。</span><a href="' + actionsUrl() + '" target="_blank" rel="noopener">采集运行记录</a></div>';
     if (!SUM.complete) out += '<div class="banner" role="status">' + dot('owner') + '<span><b>本轮采集不完整。</b>' + esc((SUM.notes || []).join(' ')) + '</span><a href="' + actionsUrl() + '" target="_blank" rel="noopener">采集运行记录</a></div>';
     return out;
   }
@@ -169,7 +208,7 @@
       myState: p.myState || '',
       state: p.state || '',
       rule: p.rule || '',
-      age: p.age || '',
+      ages: parseAges(p.age),
       ci: p.ci || '',
       q: (p.q || '').toLowerCase(),
       view: p.view === 'flat' ? 'flat' : 'group',
@@ -185,9 +224,7 @@
       else if (f.myState && pr.myState !== f.myState) return false;
       if (f.state && pr.state !== f.state) return false;
       if (f.rule && pr.myRules.indexOf(f.rule) < 0) return false;
-      if (f.age === 'le90') { if (pr.ageDays > 90) return false; }
-      else if (f.age === 'gt90') { if (pr.ageDays <= 90) return false; }
-      else if (f.age && ageBucket(pr.ageDays) !== f.age) return false;
+      if (f.ages.length && f.ages.indexOf(ageBucketId(pr.ageDays)) < 0) return false;
       if (f.ci === 'ok') { if (pr.ci !== 'SUCCESS') return false; }
       else if (f.ci === 'running') { if (pr.ci !== 'IN_PROGRESS') return false; }
       else if (f.ci === 'need') { if (pr.ci !== null && pr.ci !== 'NEEDS_LABEL') return false; }
@@ -237,21 +274,24 @@
     var rules = (SUM.rules || []).map(function (r) { return r.pattern; });
     if (f.rule && rules.indexOf(f.rule) < 0) rules.push(f.rule);
     var rl = opt('', '全部负责规则', f.rule) + rules.map(function (r) { return opt(r, r, f.rule); }).join('');
-    var ag = opt('', '全部时长', f.age) + opt('le90', '90 天内', f.age) + opt('gt90', '超过 90 天', f.age) +
-      AGE_BUCKETS.map(function (b) { return opt(b, b, f.age); }).join('');
     var ci = opt('', '全部 CI 状态', f.ci) + opt('ok', '通过', f.ci) + opt('running', '进行中', f.ci) + opt('need', '未触发', f.ci) + opt('fail', '未通过', f.ci);
     var viewSeg = '<div class="field"><span class="sr-only">视图模式</span><div class="seg" role="group" aria-label="视图模式">' +
       '<button type="button" data-act="view" data-v="group" aria-pressed="' + (f.view === 'group') + '">按状态分组</button>' +
       '<button type="button" data-act="view" data-v="flat" aria-pressed="' + (f.view === 'flat') + '">平铺列表</button></div></div>';
+    var ageBar = '<div class="age-bar" role="group" aria-label="存在时长筛选（可多选）">' +
+      '<span class="age-bar-label">存在时长（可多选）</span>' +
+      '<button type="button" class="pill-btn" data-act="age-clear" aria-pressed="' + (f.ages.length === 0) + '">全部</button>' +
+      AGE_OPTIONS.map(function (o) {
+        return '<button type="button" class="pill-btn" data-act="age-toggle" data-age="' + esc(o.id) + '" aria-pressed="' + (f.ages.indexOf(o.id) >= 0) + '">' + esc(o.label) + '</button>';
+      }).join('') + '</div>';
     return '<div class="filters">' +
       sel('f-mystate', '我的状态', 'myState', ms) +
       sel('f-state', '门禁阶段', 'state', ps) +
       sel('f-rule', 'CODEOWNERS 规则', 'rule', rl) +
-      sel('f-age', '存在时长', 'age', ag) +
       sel('f-ci', 'ci-gate', 'ci', ci) +
       '<div class="field"><label for="f-q">搜索</label><input id="f-q" type="search" data-f="q" placeholder="PR 号、标题、作者、文件" value="' + esc(f.q) + '"></div>' +
       viewSeg +
-      '<button type="button" class="btn" data-act="clear">清除筛选</button></div>';
+      '<button type="button" class="btn" data-act="clear">清除筛选</button></div>' + ageBar;
   }
 
   function thSort(keyName, label, f, cls) {
@@ -382,11 +422,11 @@
       myScopeStrip({ myState: '', view: 'group' }) +
       '<p class="note">全仓共 ' + fmt(sc.openTotal) + ' 个 Open PR，其中 CODEOWNERS 命中 @' + esc(SUM.targetOwnerDisplay || 'Angazenn') + ' 的共 ' + fmt(total) + ' 个（已排除本人提交的 ' + fmt(sc.excludedSelf) + ' 个 PR）。</p></section>';
 
-    var actionableAge = AGE_BUCKETS.map(function (b) {
+    var actionableAge = AGE_OPTIONS.map(function (o) {
       return {
-        label: b,
-        n: PRS.filter(function (p) { return (p.myState === 'need_review' || p.myState === 'recheck') && ageBucket(p.ageDays) === b; }).length,
-        href: hrefFor('prs', { myState: 'actionable', age: b })
+        label: o.label,
+        n: PRS.filter(function (p) { return (p.myState === 'need_review' || p.myState === 'recheck') && ageBucketId(p.ageDays) === o.id; }).length,
+        href: hrefFor('prs', { myState: 'actionable', age: o.id })
       };
     });
     var stateBars = MY_ORDER.map(function (s) {
@@ -470,6 +510,19 @@
     var act = b.getAttribute('data-act'), route = parseHash(), p = route.params, keyName, cur, n;
     if (act === 'retry') { load(); return; }
     if (act === 'clear') { go(route.tab, { view: p.view }, false); return; }
+    if (act === 'age-clear') { delete p.age; p.page = 1; go(route.tab, p, false); return; }
+    if (act === 'age-toggle') {
+      var ageId = b.getAttribute('data-age');
+      var ageList = parseAges(p.age);
+      var idx = ageList.indexOf(ageId);
+      if (idx >= 0) ageList.splice(idx, 1); else ageList.push(ageId);
+      ageList = AGE_OPTIONS.map(function (o) { return o.id; }).filter(function (id) { return ageList.indexOf(id) >= 0; });
+      p.age = ageList.join(',');
+      p.page = 1;
+      pendingFocus = '[data-act="age-toggle"][data-age="' + ageId + '"]';
+      go(route.tab, p, false);
+      return;
+    }
     if (act === 'view') { p.view = b.getAttribute('data-v'); p.page = 1; go(route.tab, p, false); return; }
     if (act === 'page') { p.page = b.getAttribute('data-page'); go(route.tab, p, false); window.scrollTo(0, 0); return; }
     if (act === 'more') { n = b.closest('tr').getAttribute('data-pr'); expanded[+n] = true; render(); return; }

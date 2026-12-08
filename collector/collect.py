@@ -29,7 +29,9 @@ STATE_SYNC = "sync.json"
 
 OUT_PRS = "prs.json"
 OUT_SUMMARY = "summary.json"
-CADENCE_HOURS = 1
+SCHEDULE_HOURS_UTC8 = [9, 14, 19]
+SCHEDULE_TEXT = "每天 09:00、14:00、19:00（UTC+8）更新"
+STALE_AFTER_HOURS = 18
 LABEL_CHOICES = 8
 JSON_SEPARATORS = (",", ":")
 log = logging.getLogger("collect")
@@ -175,7 +177,9 @@ def build(
         "dashboardRepo": meta["dashboard_repo"],
         "targetOwner": target_key,
         "targetOwnerDisplay": names.get(target_key, target_login),
-        "cadenceHours": CADENCE_HOURS,
+        "scheduleHoursUtc8": SCHEDULE_HOURS_UTC8,
+        "scheduleText": SCHEDULE_TEXT,
+        "staleAfterHours": STALE_AFTER_HOURS,
         "complete": meta["complete"],
         "notes": meta["notes"],
         "scope": {

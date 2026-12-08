@@ -189,6 +189,11 @@ details.group-box .tbl-wrap{margin-top:0;border:0;border-top:1px solid var(--bor
 .btn:hover{border-color:var(--fg-3);color:var(--fg);text-decoration:none}
 .btn.dark{background:var(--fg);color:var(--bg);border-color:var(--fg)}
 .btn[disabled]{color:var(--fg-disabled);cursor:default;border-color:var(--border)}
+.age-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2);margin:0 0 var(--s-5)}
+.age-bar-label{font-size:var(--fs-12);color:var(--fg-3);margin-right:var(--s-2);white-space:nowrap}
+.pill-btn{font:inherit;font-size:var(--fs-12);color:var(--fg-2);background:var(--bg);border:1px solid var(--border);border-radius:var(--r-pill);padding:4px 12px;min-height:28px;cursor:pointer;white-space:nowrap}
+.pill-btn:hover{border-color:var(--fg-3);color:var(--fg)}
+.pill-btn[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:500}
 .result{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-2) var(--s-6);margin:0 0 var(--s-4);font-size:var(--fs-14);color:var(--fg-2)}
 .pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--s-4);padding:var(--s-5) 0 0;font-size:var(--fs-13);color:var(--fg-2)}
 .pager .pages{display:flex;gap:var(--s-2)}

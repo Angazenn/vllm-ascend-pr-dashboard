@@ -2,7 +2,10 @@ name: Collect
 
 on:
   schedule:
-    - cron: "18,32,46 * * * *"
+    # Beijing time (UTC+8): 09:00, 14:00, 19:00 -> UTC: 01:00, 06:00, 11:00.
+    # Backup trigger at :20 in case GitHub drops a top-of-hour event;
+    # the 60-minute gate below ensures each slot collects at most once.
+    - cron: "0,20 1,6,11 * * *"
   workflow_dispatch:
     inputs:
       rebuild:
@@ -45,7 +48,7 @@ jobs:
         id: due
         if: github.event_name == 'schedule'
         env:
-          MINUTES: 55
+          MINUTES: 60
         run: |
           set -euo pipefail
           python3 - <<'PY' >> "$GITHUB_OUTPUT"

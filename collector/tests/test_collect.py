@@ -102,6 +102,9 @@ class TestCollect(unittest.TestCase):
             with open(os.path.join(out_dir, "prs.json"), encoding="utf-8") as f:
                 prs = json.load(f)
             self.assertEqual(summary["targetOwner"], "angazenn")
+            self.assertEqual(summary["scheduleHoursUtc8"], [9, 14, 19])
+            self.assertEqual(summary["scheduleText"], "每天 09:00、14:00、19:00（UTC+8）更新")
+            self.assertEqual(summary["staleAfterHours"], 18)
             self.assertEqual(summary["scope"]["matchedTotal"], 1)
             self.assertEqual(prs[0]["n"], 42)
             self.assertEqual(prs[0]["myState"], "need_review")

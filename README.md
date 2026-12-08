@@ -1,6 +1,6 @@
 # vLLM Ascend · @Angazenn PR 看板
 
-基于 [wangxiyuan/vllm-ascend-pr-dashboard](https://github.com/wangxiyuan/vllm-ascend-pr-dashboard) 设计的个人 CODEOWNERS PR 看板，聚焦 `vllm-project/vllm-ascend` 中 `CODEOWNERS` 涉及 `@Angazenn` 的 Open PR，每小时由 GitHub Actions 自动采集并发布到 GitHub Pages。
+基于 [wangxiyuan/vllm-ascend-pr-dashboard](https://github.com/wangxiyuan/vllm-ascend-pr-dashboard) 设计的个人 CODEOWNERS PR 看板，聚焦 `vllm-project/vllm-ascend` 中 `CODEOWNERS` 涉及 `@Angazenn` 的 Open PR，每天 09:00、14:00、19:00（UTC+8）由 GitHub Actions 自动采集并发布到 GitHub Pages。
 
 ## 在线地址
 
