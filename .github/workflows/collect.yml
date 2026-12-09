@@ -3,9 +3,12 @@ name: Collect
 on:
   schedule:
     # Beijing time (UTC+8): 09:00, 14:00, 19:00 -> UTC: 01:00, 06:00, 11:00.
-    # Backup trigger at :20 in case GitHub drops a top-of-hour event;
-    # the 60-minute gate below ensures each slot collects at most once.
-    - cron: "0,20 1,6,11 * * *"
+    # Avoid :00 (busiest minute on GitHub Actions) and give 4 off-peak chances
+    # per window (08:53, 09:07, 09:23, 09:39; 13:53..; 18:53.. UTC+8).
+    # The 60-minute due gate below ensures each slot collects at most once
+    # and automatically retries on the next slot if a run fails.
+    - cron: "53 0,5,10 * * *"
+    - cron: "7,23,39 1,6,11 * * *"
   workflow_dispatch:
     inputs:
       rebuild:
@@ -37,9 +40,11 @@ jobs:
         run: |
           set -euo pipefail
           if git fetch origin data --depth=1 2>/dev/null; then
-            if git ls-tree --name-only FETCH_HEAD state | grep -q .; then
-              git archive FETCH_HEAD state | tar -x -C "$GITHUB_WORKSPACE"
-            fi
+            for dir in state data; do
+              if git ls-tree --name-only FETCH_HEAD "$dir" | grep -q .; then
+                git archive FETCH_HEAD "$dir" | tar -x -C "$GITHUB_WORKSPACE"
+              fi
+            done
           else
             echo "No data branch yet: this is a cold start."
           fi
@@ -94,7 +99,10 @@ jobs:
           fi
           export GIT_INDEX_FILE="$RUNNER_TEMP/state.index"
           rm -f "$GIT_INDEX_FILE"
-          git add -A -f -- state data ':!:*.tmp'
+          paths=()
+          if [ -d state ]; then paths+=(state); fi
+          if [ -d data ]; then paths+=(data); fi
+          git add -A -f -- "${paths[@]}" ':!:*.tmp'
           tree=$(git write-tree)
           commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit-tree "$tree" -m "State and data after run ${GITHUB_RUN_ID}")
           git push --force origin "$commit:refs/heads/data"

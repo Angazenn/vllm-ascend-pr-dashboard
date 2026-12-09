@@ -240,7 +240,9 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
             log.error("--offline needs rosters.json saved by a previous run")
             return 2
     else:
-        codeowners_text, codeowners_sha = client.file(CODEOWNERS_PATH, "main")
+        codeowners_text, codeowners_sha = client.retry(
+            lambda: client.file(CODEOWNERS_PATH, "main"), tries=3, delays=(5, 15)
+        )
         _write_json(rosters_path, {"codeowners": codeowners_text, "codeowners_sha": codeowners_sha})
 
     rules = codeowners.parse_codeowners(codeowners_text)
@@ -267,7 +269,7 @@ def main(argv: list[str] | None = None, client: GitHubClient | None = None) -> i
                 log.info("fetching overflow files for %d PRs", len(overflow))
                 fetch.fill_overflow_files(client, files_cache, overflow, log.info)
         else:
-            light = fetch.scan_open(client)
+            light = fetch.scan_open(client, log.info)
             open_numbers = {row["n"] for row in light}
             files_cache = {n: entry for n, entry in files_cache.items() if n in open_numbers}
             stale_numbers = [row["n"] for row in light if _files_need_refresh(row, files_cache.get(row["n"]))]

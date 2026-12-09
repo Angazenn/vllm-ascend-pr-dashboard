@@ -14,7 +14,9 @@ MAX_CONTEXT_PAGES = 6
 MERGEABLE_RECHECK_BATCH = 100
 SINGLE_RETRY_DELAYS_SECONDS = (10, 30)
 MERGEABLE_RECHECK_WAITS_SECONDS = (5, 10, 15, 20)
+OPEN_PAGE_SIZES = (100, 50, 25)
 COLD_PAGE_SIZES = (50, 25, 10)
+SCAN_RETRY_DELAYS_SECONDS = (5, 15, 30)
 
 
 def _light_row(node: dict) -> dict:
@@ -32,16 +34,41 @@ def _light_row(node: dict) -> dict:
     }
 
 
-def scan_open(client: GitHubClient) -> list[dict]:
-    """Lightweight scan of every open PR (100 per page)."""
+def scan_open(client: GitHubClient, log=None) -> list[dict]:
+    """Lightweight scan of every open PR, retrying and stepping down on transient errors."""
     rows: list[dict] = []
     after: str | None = None
+    size_index = 0
     while True:
-        page = client.graphql(queries.OPEN_PAGE, {"owner": client.owner, "repo": client.repo, "after": after})
-        connection = client.repository(page)["pullRequests"]
+        size = OPEN_PAGE_SIZES[size_index]
+        try:
+            def _fetch_page():
+                page = client.graphql(
+                    queries.OPEN_PAGE,
+                    {"owner": client.owner, "repo": client.repo, "after": after, "first": size},
+                )
+                return client.repository(page)["pullRequests"]
+
+            connection = client.retry(_fetch_page, tries=3, delays=(5, 15))
+        except TransientError as err:
+            if size_index + 1 < len(OPEN_PAGE_SIZES):
+                size_index += 1
+                if log:
+                    log(
+                        "open scan failed at %d PRs/page, retrying with %d: %s",
+                        size,
+                        OPEN_PAGE_SIZES[size_index],
+                        str(err)[:120],
+                    )
+                continue
+            raise
         for node in connection["nodes"]:
             rows.append(_light_row(node))
+        if log and len(rows) % 1000 < size:
+            log("open scan: %d PRs read", len(rows))
         if not connection["pageInfo"]["hasNextPage"]:
+            if log:
+                log("open scan complete: %d PRs read", len(rows))
             return rows
         after = connection["pageInfo"]["endCursor"]
 
@@ -56,9 +83,17 @@ def scan_open_with_files(client: GitHubClient, log) -> tuple[list[dict], dict[in
     while True:
         size = COLD_PAGE_SIZES[size_index]
         try:
-            page = client.graphql(
-                queries.OPEN_PAGE_WITH_FILES,
-                {"owner": client.owner, "repo": client.repo, "after": after, "first": size},
+            def _fetch_cold_page():
+                page = client.graphql(
+                    queries.OPEN_PAGE_WITH_FILES,
+                    {"owner": client.owner, "repo": client.repo, "after": after, "first": size},
+                )
+                return client.repository(page)["pullRequests"]
+
+            connection = client.retry(
+                _fetch_cold_page,
+                tries=3 if size_index == len(COLD_PAGE_SIZES) - 1 else 2,
+                delays=SCAN_RETRY_DELAYS_SECONDS,
             )
         except TransientError as err:
             if size_index + 1 < len(COLD_PAGE_SIZES):
@@ -66,7 +101,6 @@ def scan_open_with_files(client: GitHubClient, log) -> tuple[list[dict], dict[in
                 log("cold scan timed out at %d PRs/page, retrying with %d", size, COLD_PAGE_SIZES[size_index])
                 continue
             raise err
-        connection = client.repository(page)["pullRequests"]
         for node in connection["nodes"]:
             row = _light_row(node)
             rows.append(row)
@@ -91,10 +125,13 @@ def scan_open_with_files(client: GitHubClient, log) -> tuple[list[dict], dict[in
 
 
 def _page(client: GitHubClient, number: int, query: str, path: list[str], cursor: str) -> dict:
-    data = client.graphql(
-        query, {"owner": client.owner, "repo": client.repo, "number": number, "cursor": cursor}
-    )
-    connection = client.repository(data).get("pullRequest")
+    def _fetch():
+        data = client.graphql(
+            query, {"owner": client.owner, "repo": client.repo, "number": number, "cursor": cursor}
+        )
+        return client.repository(data).get("pullRequest")
+
+    connection = client.retry(_fetch, tries=3, delays=(5, 15))
     for key in path:
         if not isinstance(connection, dict):
             raise TransientError(
@@ -220,7 +257,9 @@ def fill_overflow_files(
                 MAX_FILE_PAGES,
             )
             entry["files"].extend(item["path"] for item in more_nodes)
-            entry["full"] = reached_end
+            entry["full"] = True
+            if not reached_end:
+                entry["capped"] = True
         except BudgetExhausted:
             raise
         except Exception as err:
@@ -239,7 +278,11 @@ def resolve_mergeable(client: GitHubClient, numbers: list[int], by_number: dict[
         time.sleep(wait)
         for start in range(0, len(unknown), MERGEABLE_RECHECK_BATCH):
             batch = unknown[start : start + MERGEABLE_RECHECK_BATCH]
-            page = client.graphql(queries.mergeable_query(batch), {"owner": client.owner, "repo": client.repo})
+            page = client.retry(
+                lambda: client.graphql(queries.mergeable_query(batch), {"owner": client.owner, "repo": client.repo}),
+                tries=3,
+                delays=(5, 15),
+            )
             repository = client.repository(page)
             for index, number in enumerate(batch):
                 state = (repository.get(f"p{index}") or {}).get("mergeable")

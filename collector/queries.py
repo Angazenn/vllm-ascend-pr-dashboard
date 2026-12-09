@@ -31,10 +31,10 @@ fragment pr on PullRequest {{
 """
 
 OPEN_PAGE = """
-query($owner: String!, $repo: String!, $after: String) {
+query($owner: String!, $repo: String!, $after: String, $first: Int!) {
   rateLimit { limit cost remaining resetAt }
   repository(owner: $owner, name: $repo) {
-    pullRequests(states: [OPEN], first: 100, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
+    pullRequests(states: [OPEN], first: $first, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
       totalCount
       pageInfo { hasNextPage endCursor }
       nodes {
